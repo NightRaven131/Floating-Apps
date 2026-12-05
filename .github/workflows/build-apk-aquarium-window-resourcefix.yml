@@ -1,0 +1,54 @@
+name: Build APK
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag release yang berisi zip"
+        required: true
+        default: "2"
+      asset:
+        description: "Nama file zip di release"
+        required: true
+        default: "floating-ai-v25-aquarium-window-resourcefix.zip"
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+env:
+  TAG: ${{ inputs.tag || '2' }}
+  ASSET: ${{ inputs.asset || 'floating-ai-v25-aquarium-window-resourcefix.zip' }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Download source zip from release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "${{ github.repository }}" --pattern "$ASSET" --dir dl
+          mkdir src && unzip -q "dl/$ASSET" -d src
+          S=$(find src -name settings.gradle.kts | head -n1)
+          if [ -z "$S" ]; then echo "settings.gradle.kts tidak ditemukan di zip"; exit 1; fi
+          echo "ROOT=$(dirname "$S")" >> "$GITHUB_ENV"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - name: Build
+        working-directory: ${{ env.ROOT }}
+        run: gradle assembleDebug --no-daemon --parallel --build-cache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FloatingAI-apk
+          path: ${{ env.ROOT }}/app/build/outputs/apk/debug/*.apk
+      - name: Attach APK to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" ${{ env.ROOT }}/app/build/outputs/apk/debug/app-debug.apk --clobber --repo "${{ github.repository }}"
